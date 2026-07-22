@@ -28,7 +28,8 @@
           "List all pain points",
           "Reverse pain points into How-Might-We statements",
           "Ideate on each HMW",
-          "Pros & cons of each idea"
+          "Pros & cons of each idea",
+          "List out task flows or user flows, if needed"
         ]
       },
       {
@@ -74,7 +75,8 @@
           "List all pain points",
           "Reverse pain points into How-Might-We statements",
           "Ideate on each HMW",
-          "Pros & cons of each idea"
+          "Pros & cons of each idea",
+          "List out task flows or user flows, if needed"
         ]
       },
       {
@@ -141,7 +143,17 @@
       // session must not resume into it
       if (parsed.mode !== "whiteboard") return null;
       // drop sessions whose plan no longer exists (e.g. the old 90-min plan)
-      if (!WB_PLANS[parsed.presetKey]) return null;
+      var plan = WB_PLANS[parsed.presetKey];
+      if (!plan) return null;
+      // Old sessions predate per-phase entry timers. Derive them from the
+      // original plan boundaries so resume doesn't throw and behaves like
+      // "just entered this phase on schedule."
+      if (parsed.phaseEnteredMs == null || parsed.phaseDeadlineMs == null) {
+        var bounds = wbBoundariesMin(plan);
+        var floor = Math.min(Math.max(parsed.phaseFloor || 0, 0), plan.length - 1);
+        parsed.phaseEnteredMs = bounds[floor] * 60000;
+        parsed.phaseDeadlineMs = (floor + 1 < bounds.length ? bounds[floor + 1] : parsed.durationMin) * 60000;
+      }
       return parsed;
     } catch (e) {
       return null;
@@ -429,8 +441,10 @@
       accumulatedPauseMs: 0,
       checklist: checklist,
       phaseFloor: 0, // the only phase index that matters — manual advance moves this
+      phaseEnteredMs: 0, // session-elapsed ms when the current phase was entered
+      phaseDeadlineMs: plan[0].minutes * 60000, // session-elapsed ms when the current phase's own timer ends
       phaseEndAnnounced: false, // "time for this phase is up" already said for the current phase
-      lastBehindReminderMs: null, // elapsed-ms timestamp of the last "you're behind" nag
+      lastBehindReminderMs: null, // elapsed-ms timestamp of the last "you're behind"/"still ahead" nag
       sessionEndAnnounced: false,
       finished: false
     };
@@ -492,9 +506,14 @@
     }
   });
 
+  // Minimum time a manually-entered phase always gets, even after a huge
+  // overrun on the previous phase — so its timer can never hit zero.
+  var MIN_PHASE_ALLOTMENT_MS = 60000;
+
   el.wbNextPhaseBtn.addEventListener("click", function () {
     if (!state || state.pausedSince != null) return;
     var plan = wbPlanFor(state);
+    var bounds = wbBoundariesMin(plan);
     var currentIdx = Math.min(Math.max(state.phaseFloor || 0, 0), plan.length - 1);
 
     if (currentIdx >= plan.length - 1) {
@@ -503,13 +522,22 @@
       return;
     }
 
-    var newFloor = currentIdx + 1;
-    state.phaseFloor = newFloor;
+    var elapsedMs = getElapsedMs(state);
+    var nextIdx = currentIdx + 1;
+    var originalEndMs = (currentIdx + 1 < bounds.length ? bounds[currentIdx + 1] : state.durationMin) * 60000;
+    var deltaMs = originalEndMs - elapsedMs; // positive = ahead, negative = behind
+    // Finishing early never inflates the next phase; running over shrinks
+    // it by exactly the overrun, floored so it can't reach zero.
+    var allotmentMs = Math.max(MIN_PHASE_ALLOTMENT_MS, plan[nextIdx].minutes * 60000 + Math.min(0, deltaMs));
+
+    state.phaseFloor = nextIdx;
+    state.phaseEnteredMs = elapsedMs;
+    state.phaseDeadlineMs = elapsedMs + allotmentMs;
     state.phaseEndAnnounced = false;
     state.lastBehindReminderMs = null;
     // Manual advance is the only way phases change now, so always
     // announce the phase we just moved into.
-    fireWhiteboardPhaseNudge(state, plan, newFloor);
+    fireWhiteboardPhaseNudge(state, plan, nextIdx);
     saveSession();
     renderAll();
   });
@@ -539,7 +567,23 @@
     return name.replace(/→/g, "to");
   }
 
-  // How long to wait between repeated "you're behind" voice nags, in ms.
+  // The ORIGINAL plan boundary for the end of a phase — never affected by
+  // manual-advance timer reshuffling. Used only to measure schedule drift.
+  function originalPhaseEndMs(bounds, durationMin, phaseIdx) {
+    return (phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : durationMin) * 60000;
+  }
+
+  // Net schedule delta: positive = ahead of the ORIGINAL plan, negative =
+  // behind it. Static while inside the current phase's own timer (because
+  // max() pins to phaseDeadlineMs), then ticks live once elapsed passes
+  // that personal deadline — this is what makes the badge "hold steady"
+  // after finishing a phase early instead of counting down right away.
+  function netAheadMs(s, bounds, phaseIdx, elapsedMs) {
+    var origEnd = originalPhaseEndMs(bounds, s.durationMin, phaseIdx);
+    return origEnd - Math.max(elapsedMs, s.phaseDeadlineMs);
+  }
+
+  // How long to wait between repeated "still behind/ahead" voice nags, in ms.
   var BEHIND_REMINDER_INTERVAL_MS = 120000;
 
   function tickWhiteboard() {
@@ -550,21 +594,19 @@
     var durationMs = s.durationMin * 60000;
 
     // Phases never auto-advance on time; the only announcements the tick
-    // loop makes on its own are "your current phase's time is up" (once)
-    // and periodic "still behind" nags, plus a one-time session-end nag.
-    // None of this runs while paused, and none of it ever ends the
-    // session automatically.
+    // loop makes on its own are "your current phase's timer is up" (once)
+    // and periodic behind/ahead nags after that, plus a one-time
+    // session-end nag. None of this runs while paused, and none of it
+    // ever ends the session automatically.
     if (s.pausedSince == null && !s.finished) {
-      var floor = s.phaseFloor || 0;
-      var phaseIdx = Math.min(Math.max(floor, 0), plan.length - 1);
-      var boundEndMs = (phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin) * 60000;
+      var phaseIdx = Math.min(Math.max(s.phaseFloor || 0, 0), plan.length - 1);
 
       if (elapsedMs >= durationMs && !s.sessionEndAnnounced) {
         playChime("end");
         speak("Time's up. You're over time.");
         s.sessionEndAnnounced = true;
         saveSession();
-      } else if (elapsedMs > boundEndMs) {
+      } else if (elapsedMs > s.phaseDeadlineMs) {
         if (!s.phaseEndAnnounced) {
           playChime("nudge");
           var phaseName = wbSpeechName(plan[phaseIdx].name);
@@ -580,10 +622,14 @@
           s.lastBehindReminderMs = elapsedMs;
           saveSession();
         } else if (s.lastBehindReminderMs != null && elapsedMs - s.lastBehindReminderMs >= BEHIND_REMINDER_INTERVAL_MS) {
-          var behindMin = Math.round((elapsedMs - boundEndMs) / 60000);
-          if (behindMin >= 1) {
-            playChime("nudge");
-            speak("You're behind by " + behindMin + " minute" + (behindMin === 1 ? "" : "s") + ".");
+          playChime("nudge");
+          var net = netAheadMs(s, bounds, phaseIdx, elapsedMs);
+          if (net <= -60000) {
+            speak("You're behind by " + Math.round(-net / 60000) + " minutes.");
+          } else if (net >= 60000) {
+            speak("Phase timer is over. You're still ahead by " + Math.round(net / 60000) + " minutes.");
+          } else {
+            speak("Phase timer is over. Wrap this up.");
           }
           s.lastBehindReminderMs = elapsedMs;
           saveSession();
@@ -597,7 +643,12 @@
   function fireWhiteboardPhaseNudge(s, plan, phaseIdx) {
     playChime("nudge");
     var phase = plan[phaseIdx];
-    var text = "Phase " + (phaseIdx + 1) + ": " + wbSpeechName(phase.name) + ". " + phase.minutes + " minutes.";
+    // The allotted minutes for THIS entry, not the plan's nominal
+    // duration — so a timer that got shrunk for running over is spoken
+    // as shrunk.
+    var allotmentMs = s.phaseDeadlineMs - s.phaseEnteredMs;
+    var minutesToSpeak = Math.max(1, Math.round(allotmentMs / 60000));
+    var text = "Phase " + (phaseIdx + 1) + ": " + wbSpeechName(phase.name) + ". " + minutesToSpeak + " minutes.";
     if (phaseIdx > 0) {
       var prevPhase = plan[phaseIdx - 1];
       var prevTicks = s.checklist[phaseIdx - 1] || [];
@@ -615,15 +666,11 @@
           ".";
       }
     }
-    // Live "ahead of schedule" buffer at the moment this phase is
-    // announced: how much earlier than its original scheduled start we
-    // got here (0 for a natural, on-time boundary crossing).
     var bounds = wbBoundariesMin(plan);
-    var boundStartMs = bounds[phaseIdx] * 60000;
-    var aheadMs = Math.max(0, boundStartMs - getElapsedMs(s));
-    if (aheadMs >= 60000) {
-      text += " You're ahead by " + Math.round(aheadMs / 60000) + " minutes.";
-    } else if (aheadMs >= 1000) {
+    var ahead = netAheadMs(s, bounds, phaseIdx, getElapsedMs(s));
+    if (ahead >= 60000) {
+      text += " You're ahead by " + Math.round(ahead / 60000) + " minutes.";
+    } else if (ahead >= 1000) {
       text += " You're ahead by under a minute.";
     }
     speak(text);
@@ -665,10 +712,11 @@
     // is running.
     var phaseIdx = Math.min(Math.max(s.phaseFloor || 0, 0), plan.length - 1);
     var phase = plan[phaseIdx];
-    var boundStartMs = bounds[phaseIdx] * 60000;
-    var boundEndMs = (phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin) * 60000;
 
-    var phaseDiffMs = boundEndMs - elapsedMs; // positive = time left, negative = over
+    // Phase-remaining is against THIS phase's own personal deadline (which
+    // may be shorter or longer than the plan's nominal duration), not the
+    // original plan boundary.
+    var phaseDiffMs = s.phaseDeadlineMs - elapsedMs; // positive = time left, negative = over
     var phaseTimeText =
       phaseDiffMs >= 0 ? formatMinSec(phaseDiffMs) + " left in phase" : formatMinSec(-phaseDiffMs) + " over";
 
@@ -680,12 +728,16 @@
       "Phase " + (phaseIdx + 1) + " of " + plan.length + " · " + phase.name + " · " + phaseTimeText;
     el.wbOverallLine.textContent = overallTimeText + (s.pausedSince != null ? " · Paused" : "");
 
+    // The top badge tracks drift against the ORIGINAL plan, not this
+    // phase's personal timer — see netAheadMs for why it holds steady
+    // while inside the timer and only moves once you're past it.
+    var net = netAheadMs(s, bounds, phaseIdx, elapsedMs);
     el.wbAheadLine.classList.remove("ahead", "behind");
-    if (elapsedMs < boundStartMs) {
-      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(boundStartMs - elapsedMs);
+    if (net >= 1000) {
+      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(net);
       el.wbAheadLine.classList.add("ahead");
-    } else if (elapsedMs > boundEndMs) {
-      el.wbAheadLine.textContent = "Behind by " + formatMinSec(elapsedMs - boundEndMs);
+    } else if (net <= -1000) {
+      el.wbAheadLine.textContent = "Behind by " + formatMinSec(-net);
       el.wbAheadLine.classList.add("behind");
     } else {
       el.wbAheadLine.textContent = "On pace";
@@ -704,9 +756,11 @@
       if (i < phaseIdx) {
         seg.classList.add("done");
       } else if (i === phaseIdx) {
-        var segStartMs = bounds[i] * 60000;
-        var segEndMs = (i + 1 < bounds.length ? bounds[i + 1] : s.durationMin) * 60000;
-        var segPct = Math.min(100, Math.max(0, ((elapsedMs - segStartMs) / (segEndMs - segStartMs)) * 100));
+        // Fill against THIS phase's own entered→deadline window, not the
+        // original plan bounds — a shrunk or full-length personal timer
+        // both fill 0→100% across their own span.
+        var span = s.phaseDeadlineMs - s.phaseEnteredMs;
+        var segPct = span > 0 ? Math.min(100, Math.max(0, ((elapsedMs - s.phaseEnteredMs) / span) * 100)) : 100;
         fill.style.width = segPct + "%";
       }
       seg.appendChild(fill);
