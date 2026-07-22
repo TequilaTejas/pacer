@@ -56,7 +56,7 @@
         ]
       }
     ],
-    "90": [
+    "75": [
       {
         name: "Frame it",
         minutes: 20,
@@ -80,7 +80,7 @@
       },
       {
         name: "Prioritize",
-        minutes: 20,
+        minutes: 10,
         items: [
           "Pick top HMWs / ideas",
           "Plot ideas on effort vs impact",
@@ -88,14 +88,14 @@
         ]
       },
       {
-        name: "Design",
-        minutes: 20,
-        items: ["Wireframe sketches", "What could go wrong (risks)"]
-      },
-      {
-        name: "Wrap",
-        minutes: 10,
-        items: ["Metrics to watch", "Summarize everything"]
+        name: "Design & wrap",
+        minutes: 25,
+        items: [
+          "Wireframe sketches",
+          "What could go wrong (risks)",
+          "Metrics to watch",
+          "Summarize everything"
+        ]
       }
     ]
   };
@@ -135,6 +135,8 @@
       if (!raw) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || !parsed.mode || !parsed.startedAt) return null;
+      // drop sessions whose plan no longer exists (e.g. the old 90-min plan)
+      if (parsed.mode === "whiteboard" && !WB_PLANS[parsed.presetKey]) return null;
       return parsed;
     } catch (e) {
       return null;
