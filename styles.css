@@ -225,40 +225,103 @@ main {
 
 .wb-header {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding-top: 8px;
 }
 
-.wb-phase-line {
+.wb-header-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0; /* allow the phase name to wrap instead of overflowing */
+}
+
+.wb-header-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.wb-phase-eyebrow {
   margin: 0;
-  font-size: 19px;
+  font-size: 11px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.wb-overall-line {
-  margin: 0;
-  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
   color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
 }
 
+.wb-phase-name {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  color: #fff;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+}
+
+/* the ahead/behind/on-pace pill */
 .wb-ahead-line {
   margin: 0;
-  font-size: 13px;
-  color: var(--text-dimmer);
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.06);
   font-variant-numeric: tabular-nums;
 }
 
 .wb-ahead-line.ahead {
   color: var(--accent);
-  font-weight: 600;
+  background: rgba(116, 249, 148, 0.12);
 }
 
 .wb-ahead-line.behind {
   color: var(--warn);
-  font-weight: 600;
+  background: var(--warn-dim);
+}
+
+.wb-phase-timer {
+  margin: 0;
+  font-size: 44px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-phase-timer.over {
+  color: var(--warn);
+}
+
+.wb-phase-timer-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.wb-phase-timer-sub.over {
+  color: var(--warn);
+}
+
+.wb-overall-line {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dimmer);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-overall-line.over {
+  color: var(--warn);
 }
 
 .segments {
@@ -439,6 +502,14 @@ main {
 @media (max-width: 420px) {
   .preset-grid {
     gap: 8px;
+  }
+
+  .wb-phase-name {
+    font-size: 22px;
+  }
+
+  .wb-phase-timer {
+    font-size: 36px;
   }
 }
 

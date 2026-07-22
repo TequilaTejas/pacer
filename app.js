@@ -367,7 +367,10 @@
     wbDone: document.getElementById("wb-done"),
     wbPresetBtns: document.querySelectorAll(".wb-preset-btn"),
     wbStartBtn: document.getElementById("wbStartBtn"),
-    wbPhaseLine: document.getElementById("wbPhaseLine"),
+    wbPhaseEyebrow: document.getElementById("wbPhaseEyebrow"),
+    wbPhaseName: document.getElementById("wbPhaseName"),
+    wbPhaseTimer: document.getElementById("wbPhaseTimer"),
+    wbPhaseTimerSub: document.getElementById("wbPhaseTimerSub"),
     wbOverallLine: document.getElementById("wbOverallLine"),
     wbAheadLine: document.getElementById("wbAheadLine"),
     wbNextPhaseBtn: document.getElementById("wbNextPhaseBtn"),
@@ -713,22 +716,32 @@
     var phaseIdx = Math.min(Math.max(s.phaseFloor || 0, 0), plan.length - 1);
     var phase = plan[phaseIdx];
 
+    el.wbPhaseEyebrow.textContent = "Phase " + (phaseIdx + 1) + " of " + plan.length;
+    el.wbPhaseName.textContent = phase.name;
+
     // Phase-remaining is against THIS phase's own personal deadline (which
     // may be shorter or longer than the plan's nominal duration), not the
-    // original plan boundary.
+    // original plan boundary. The timer is the dominant number in the
+    // header; when it's blown, it flips to showing the overrun in warn.
     var phaseDiffMs = s.phaseDeadlineMs - elapsedMs; // positive = time left, negative = over
-    var phaseTimeText =
-      phaseDiffMs >= 0 ? formatMinSec(phaseDiffMs) + " left in phase" : formatMinSec(-phaseDiffMs) + " over";
+    var isPhaseOver = phaseDiffMs < 0;
+    el.wbPhaseTimer.textContent = formatMinSec(Math.abs(phaseDiffMs));
+    el.wbPhaseTimer.classList.toggle("over", isPhaseOver);
+    el.wbPhaseTimerSub.textContent = isPhaseOver ? "over" : "left in phase";
+    el.wbPhaseTimerSub.classList.toggle("over", isPhaseOver);
 
+    // Overall line only shows hours when the remaining/over amount itself
+    // needs them, not just because the total plan happens to be >= 1hr —
+    // that's what caused the old permanent leading "0:34:50".
     var overallDiffMs = durationMs - elapsedMs;
-    var overallTimeText =
-      overallDiffMs >= 0 ? formatClock(overallDiffMs, s.durationMin >= 60) + " left overall" : formatMinSec(-overallDiffMs) + " over";
-
-    el.wbPhaseLine.textContent =
-      "Phase " + (phaseIdx + 1) + " of " + plan.length + " · " + phase.name + " · " + phaseTimeText;
+    var isOverallOver = overallDiffMs < 0;
+    var overallTimeText = isOverallOver
+      ? formatMinSec(-overallDiffMs) + " over overall"
+      : formatClock(overallDiffMs, overallDiffMs >= 3600000) + " overall";
     el.wbOverallLine.textContent = overallTimeText + (s.pausedSince != null ? " · Paused" : "");
+    el.wbOverallLine.classList.toggle("over", isOverallOver);
 
-    // The top badge tracks drift against the ORIGINAL plan, not this
+    // The pace pill tracks drift against the ORIGINAL plan, not this
     // phase's personal timer — see netAheadMs for why it holds steady
     // while inside the timer and only moves once you're past it.
     var net = netAheadMs(s, bounds, phaseIdx, elapsedMs);
