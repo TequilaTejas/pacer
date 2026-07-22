@@ -22,7 +22,8 @@
           "Ask clarifying questions",
           "Business, company & user objectives",
           "Reframe the problem statement",
-          "Identify user segments & stakeholders, their motivations"
+          "User segments & their motivations",
+          "Stakeholder analysis — think user vs customer, if needed"
         ]
       },
       {
@@ -63,7 +64,8 @@
           "Ask clarifying questions",
           "Business, company & user objectives",
           "Reframe the problem statement",
-          "Identify user segments & stakeholders, their motivations"
+          "User segments & their motivations",
+          "Stakeholder analysis — think user vs customer, if needed"
         ]
       },
       {
