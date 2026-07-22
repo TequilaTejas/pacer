@@ -31,22 +31,22 @@
         items: [
           "List all pain points",
           "Reverse pain points into How-Might-We statements",
-          "Ideate on each HMW"
+          "Ideate on each HMW",
+          "Pros & cons of each idea"
         ]
       },
       {
         name: "Prioritize",
-        minutes: 15,
+        minutes: 10,
         items: [
           "Pick top HMWs / ideas",
           "Plot ideas on effort vs impact",
-          "Pros & cons of each idea",
           "Write the job-to-be-done per idea"
         ]
       },
       {
         name: "Design & wrap",
-        minutes: 15,
+        minutes: 20,
         items: [
           "Wireframe sketches",
           "What could go wrong (risks)",
@@ -72,7 +72,8 @@
         items: [
           "List all pain points",
           "Reverse pain points into How-Might-We statements",
-          "Ideate on each HMW"
+          "Ideate on each HMW",
+          "Pros & cons of each idea"
         ]
       },
       {
@@ -81,7 +82,6 @@
         items: [
           "Pick top HMWs / ideas",
           "Plot ideas on effort vs impact",
-          "Pros & cons of each idea",
           "Write the job-to-be-done per idea"
         ]
       },
