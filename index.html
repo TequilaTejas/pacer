@@ -14,71 +14,10 @@
   <button id="muteBtn" class="ghost-btn" type="button" aria-pressed="false">Mute</button>
 </header>
 
-<nav class="tabs" role="tablist">
-  <button class="tab active" data-mode="timer" role="tab" aria-selected="true" type="button">Timer</button>
-  <button class="tab" data-mode="whiteboard" role="tab" aria-selected="false" type="button">Whiteboard</button>
-</nav>
-
 <main>
 
-  <!-- ===================== TIMER MODE ===================== -->
-  <section id="timer-view" class="view">
-
-    <div id="timer-setup" class="panel">
-      <p class="section-label">Choose a session</p>
-      <div class="preset-grid">
-        <button class="preset-btn" data-preset="60" type="button">
-          <span class="preset-title">60 min</span>
-          <span class="preset-sub">nudge every 15</span>
-        </button>
-        <button class="preset-btn" data-preset="90" type="button">
-          <span class="preset-title">90 min</span>
-          <span class="preset-sub">nudge every 20</span>
-        </button>
-        <button class="preset-btn" data-preset="custom" type="button">
-          <span class="preset-title">Custom</span>
-          <span class="preset-sub">set your own</span>
-        </button>
-      </div>
-
-      <div id="timer-custom-fields" class="custom-fields" hidden>
-        <label class="field">
-          <span>Duration (min)</span>
-          <input id="customDuration" type="number" inputmode="numeric" min="1" max="480" value="45">
-        </label>
-        <label class="field">
-          <span>Nudge every (min)</span>
-          <input id="customNudge" type="number" inputmode="numeric" min="1" max="240" value="10">
-        </label>
-      </div>
-
-      <button id="timerStartBtn" class="primary-btn" type="button" disabled>Start</button>
-    </div>
-
-    <div id="timer-running" class="panel" hidden>
-      <div class="ring-wrap">
-        <div id="timerCountdown" class="countdown">00:00</div>
-        <div class="progress-bar">
-          <div id="timerProgressFill" class="progress-fill"></div>
-        </div>
-        <div id="timerMeta" class="meta-line"></div>
-      </div>
-      <div class="controls">
-        <button id="timerPauseBtn" class="secondary-btn" type="button">Pause</button>
-        <button id="timerResetBtn" class="ghost-btn" type="button">Reset</button>
-      </div>
-    </div>
-
-    <div id="timer-done" class="panel" hidden>
-      <p class="done-title">Session complete</p>
-      <p id="timerDoneSub" class="done-sub"></p>
-      <button id="timerDoneResetBtn" class="primary-btn" type="button">Start another</button>
-    </div>
-
-  </section>
-
   <!-- ===================== WHITEBOARD MODE ===================== -->
-  <section id="whiteboard-view" class="view" hidden>
+  <section id="whiteboard-view">
 
     <div id="wb-setup" class="panel">
       <p class="section-label">Choose a plan</p>
@@ -89,7 +28,7 @@
         </button>
         <button class="wb-preset-btn" data-preset="75" type="button">
           <span class="preset-title">75 min</span>
-          <span class="preset-sub">20/20/10/25 · fits a 90-min slot</span>
+          <span class="preset-sub">15/20/10/20/10 · fits a 90-min slot</span>
         </button>
       </div>
       <button id="wbStartBtn" class="primary-btn" type="button" disabled>Start</button>

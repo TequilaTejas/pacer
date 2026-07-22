@@ -8,11 +8,6 @@
   var STORAGE_SESSION_KEY = "pacer.session.v1";
   var STORAGE_MUTED_KEY = "pacer.muted.v1";
 
-  var TIMER_PRESETS = {
-    "60": { durationMin: 60, nudgeIntervalMin: 15 },
-    "90": { durationMin: 90, nudgeIntervalMin: 20 }
-  };
-
   var WB_PLANS = {
     "60": [
       {
@@ -59,7 +54,7 @@
     "75": [
       {
         name: "Frame it",
-        minutes: 20,
+        minutes: 15,
         items: [
           "Ask clarifying questions",
           "Business, company & user objectives",
@@ -88,10 +83,14 @@
         ]
       },
       {
-        name: "Design & wrap",
-        minutes: 25,
+        name: "Design",
+        minutes: 20,
+        items: ["Wireframe sketches", "Key design decisions"]
+      },
+      {
+        name: "Wrap",
+        minutes: 10,
         items: [
-          "Wireframe sketches",
           "What could go wrong (risks)",
           "Metrics to watch",
           "Summarize everything"
@@ -110,7 +109,6 @@
   var transientDoneSummary = null;
 
   var state = null; // the persisted running/paused session, or null when idle
-  var uiMode = "timer"; // which tab is showing; independent of a running session's mode
   var muted = false;
 
   function loadMuted() {
@@ -135,8 +133,11 @@
       if (!raw) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || !parsed.mode || !parsed.startedAt) return null;
+      // timer mode no longer exists in the UI; an old persisted timer
+      // session must not resume into it
+      if (parsed.mode !== "whiteboard") return null;
       // drop sessions whose plan no longer exists (e.g. the old 90-min plan)
-      if (parsed.mode === "whiteboard" && !WB_PLANS[parsed.presetKey]) return null;
+      if (!WB_PLANS[parsed.presetKey]) return null;
       return parsed;
     } catch (e) {
       return null;
@@ -352,26 +353,7 @@
 
   var el = {
     muteBtn: document.getElementById("muteBtn"),
-    tabs: document.querySelectorAll(".tab"),
 
-    timerView: document.getElementById("timer-view"),
-    timerSetup: document.getElementById("timer-setup"),
-    timerRunning: document.getElementById("timer-running"),
-    timerDone: document.getElementById("timer-done"),
-    presetBtns: document.querySelectorAll(".preset-btn"),
-    customFields: document.getElementById("timer-custom-fields"),
-    customDuration: document.getElementById("customDuration"),
-    customNudge: document.getElementById("customNudge"),
-    timerStartBtn: document.getElementById("timerStartBtn"),
-    timerCountdown: document.getElementById("timerCountdown"),
-    timerProgressFill: document.getElementById("timerProgressFill"),
-    timerMeta: document.getElementById("timerMeta"),
-    timerPauseBtn: document.getElementById("timerPauseBtn"),
-    timerResetBtn: document.getElementById("timerResetBtn"),
-    timerDoneSub: document.getElementById("timerDoneSub"),
-    timerDoneResetBtn: document.getElementById("timerDoneResetBtn"),
-
-    wbView: document.getElementById("whiteboard-view"),
     wbSetup: document.getElementById("wb-setup"),
     wbRunning: document.getElementById("wb-running"),
     wbDone: document.getElementById("wb-done"),
@@ -395,19 +377,7 @@
   // Setup-screen selection (not persisted until Start is pressed)
   // ============================================================
 
-  var pendingTimerPreset = null; // "60" | "90" | "custom"
-  var pendingWbPreset = null; // "60" | "90"
-
-  el.presetBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      pendingTimerPreset = btn.getAttribute("data-preset");
-      el.presetBtns.forEach(function (b) {
-        b.classList.toggle("selected", b === btn);
-      });
-      el.customFields.hidden = pendingTimerPreset !== "custom";
-      el.timerStartBtn.disabled = false;
-    });
-  });
+  var pendingWbPreset = null; // "60" | "75"
 
   el.wbPresetBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -418,33 +388,6 @@
       el.wbStartBtn.disabled = false;
     });
   });
-
-  // ============================================================
-  // Tabs
-  // ============================================================
-
-  el.tabs.forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      if (tab.disabled) return;
-      uiMode = tab.getAttribute("data-mode");
-      renderAll();
-    });
-  });
-
-  function syncTabsWithState() {
-    // If a session is actively running/paused, lock the tabs to its mode
-    // so you can't accidentally wander away from a live timer.
-    var lockedMode = state && state.status !== "done" ? state.mode : null;
-    if (lockedMode) uiMode = lockedMode;
-
-    el.tabs.forEach(function (tab) {
-      var mode = tab.getAttribute("data-mode");
-      var isActive = mode === uiMode;
-      tab.classList.toggle("active", isActive);
-      tab.setAttribute("aria-selected", isActive ? "true" : "false");
-      tab.disabled = !!lockedMode && mode !== lockedMode;
-    });
-  }
 
   // ============================================================
   // Mute toggle
@@ -464,38 +407,6 @@
   // ============================================================
   // Starting sessions
   // ============================================================
-
-  function startTimerSession() {
-    unlockAudioForIOS();
-
-    var durationMin, nudgeIntervalMin, presetKey;
-    if (pendingTimerPreset === "custom") {
-      durationMin = clampInt(el.customDuration.value, 1, 1440, 45);
-      nudgeIntervalMin = clampInt(el.customNudge.value, 1, 1440, 10);
-      presetKey = "custom";
-    } else {
-      var preset = TIMER_PRESETS[pendingTimerPreset];
-      durationMin = preset.durationMin;
-      nudgeIntervalMin = preset.nudgeIntervalMin;
-      presetKey = pendingTimerPreset;
-    }
-
-    state = {
-      mode: "timer",
-      status: "running",
-      presetKey: presetKey,
-      durationMin: durationMin,
-      nudgeIntervalMin: nudgeIntervalMin,
-      startedAt: now(),
-      pausedSince: null,
-      accumulatedPauseMs: 0,
-      lastNudgeCount: 0,
-      finished: false
-    };
-    saveSession();
-    requestWakeLock();
-    renderAll();
-  }
 
   function startWhiteboardSession() {
     unlockAudioForIOS();
@@ -530,17 +441,6 @@
     renderAll();
   }
 
-  function clampInt(val, min, max, fallback) {
-    var n = parseInt(val, 10);
-    if (isNaN(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
-  }
-
-  el.timerStartBtn.addEventListener("click", function () {
-    if (!pendingTimerPreset) return;
-    startTimerSession();
-  });
-
   el.wbStartBtn.addEventListener("click", function () {
     if (!pendingWbPreset) return;
     startWhiteboardSession();
@@ -570,31 +470,14 @@
   function resetSession() {
     clearSession();
     transientDoneSummary = null;
-    pendingTimerPreset = null;
     pendingWbPreset = null;
-    el.presetBtns.forEach(function (b) {
-      b.classList.remove("selected");
-    });
     el.wbPresetBtns.forEach(function (b) {
       b.classList.remove("selected");
     });
-    el.timerStartBtn.disabled = true;
     el.wbStartBtn.disabled = true;
-    el.customFields.hidden = true;
     releaseWakeLock();
     renderAll();
   }
-
-  el.timerPauseBtn.addEventListener("click", function () {
-    if (!state) return;
-    if (state.pausedSince != null) {
-      resumeSession();
-      el.timerPauseBtn.textContent = "Pause";
-    } else {
-      pauseSession();
-      el.timerPauseBtn.textContent = "Resume";
-    }
-  });
 
   el.wbPauseBtn.addEventListener("click", function () {
     if (!state) return;
@@ -629,98 +512,8 @@
     renderAll();
   });
 
-  el.timerResetBtn.addEventListener("click", resetSession);
   el.wbResetBtn.addEventListener("click", resetSession);
-  el.timerDoneResetBtn.addEventListener("click", resetSession);
   el.wbDoneResetBtn.addEventListener("click", resetSession);
-
-  // ============================================================
-  // Timer mode: nudge math + render
-  // ============================================================
-
-  function timerNudgeTimesMin(s) {
-    var times = [];
-    for (var t = s.nudgeIntervalMin; t < s.durationMin; t += s.nudgeIntervalMin) {
-      times.push(t);
-    }
-    return times;
-  }
-
-  function tickTimer() {
-    var s = state;
-    var elapsedMs = getElapsedMs(s);
-    var durationMs = s.durationMin * 60000;
-    var remainingMs = Math.max(0, durationMs - elapsedMs);
-
-    if (!s.finished && s.pausedSince == null && elapsedMs >= durationMs) {
-      finishTimerSession(s);
-      return;
-    }
-
-    if (s.pausedSince == null && !s.finished) {
-      var nudgeTimes = timerNudgeTimesMin(s);
-      var elapsedMin = elapsedMs / 60000;
-      var eligible = 0;
-      for (var i = 0; i < nudgeTimes.length; i++) {
-        if (elapsedMin >= nudgeTimes[i]) eligible++;
-      }
-      if (eligible > s.lastNudgeCount) {
-        var idx = eligible - 1; // most recent missed nudge; catch-up skips stale ones
-        fireTimerNudge(s, nudgeTimes[idx]);
-        s.lastNudgeCount = eligible;
-        saveSession();
-      }
-    }
-
-    renderTimerRunning(s, elapsedMs, remainingMs, durationMs);
-  }
-
-  function fireTimerNudge(s, atMinute) {
-    playChime("nudge");
-    var remainingMin = Math.round(s.durationMin - atMinute);
-    var halfway = Math.abs(atMinute - s.durationMin / 2) < s.nudgeIntervalMin / 2 + 0.01;
-    var text = remainingMin + " minutes left.";
-    if (halfway) text += " You're halfway.";
-    speak(text);
-  }
-
-  function finishTimerSession(s) {
-    s.finished = true;
-    s.status = "done";
-    playChime("end");
-    speak("Time's up. " + s.durationMin + " minutes done.");
-    transientDoneSummary = { kind: "timer", durationMin: s.durationMin };
-    releaseWakeLock();
-    clearSession(); // spec: clear persisted running state on finish
-    renderAll();
-  }
-
-  function renderTimerRunning(s, elapsedMs, remainingMs, durationMs) {
-    var useHours = s.durationMin >= 60;
-    el.timerCountdown.textContent = formatClock(remainingMs, useHours);
-    var pct = durationMs > 0 ? Math.min(100, (elapsedMs / durationMs) * 100) : 0;
-    el.timerProgressFill.style.width = pct + "%";
-
-    var nudgeTimes = timerNudgeTimesMin(s);
-    var elapsedMin = elapsedMs / 60000;
-    var nextNudge = null;
-    for (var i = 0; i < nudgeTimes.length; i++) {
-      if (nudgeTimes[i] > elapsedMin) {
-        nextNudge = nudgeTimes[i];
-        break;
-      }
-    }
-    var metaText = s.pausedSince != null ? "Paused" : "";
-    if (s.pausedSince == null && nextNudge != null) {
-      var minsToNext = Math.ceil(nextNudge - elapsedMin);
-      metaText = "Next nudge in " + minsToNext + " min";
-    } else if (s.pausedSince == null) {
-      metaText = "Final stretch";
-    }
-    el.timerMeta.textContent = metaText;
-
-    el.timerPauseBtn.textContent = s.pausedSince != null ? "Resume" : "Pause";
-  }
 
   // ============================================================
   // Whiteboard mode: phase math + render
@@ -976,46 +769,22 @@
   // ============================================================
 
   function renderAll() {
-    syncTabsWithState();
-
-    el.timerView.hidden = uiMode !== "timer";
-    el.wbView.hidden = uiMode !== "whiteboard";
-
-    // ---- Timer view ----
-    if (state && state.mode === "timer" && state.status === "running") {
-      el.timerSetup.hidden = true;
-      el.timerRunning.hidden = false;
-      el.timerDone.hidden = true;
-    } else if (transientDoneSummary && transientDoneSummary.kind === "timer" && uiMode === "timer" && !state) {
-      el.timerSetup.hidden = true;
-      el.timerRunning.hidden = true;
-      el.timerDone.hidden = false;
-      el.timerDoneSub.textContent = transientDoneSummary.durationMin + " minute session done.";
-    } else if (!state || state.mode !== "timer") {
-      el.timerSetup.hidden = false;
-      el.timerRunning.hidden = true;
-      el.timerDone.hidden = true;
-    }
-
-    // ---- Whiteboard view ----
-    if (state && state.mode === "whiteboard" && state.status === "running") {
+    if (state && state.status === "running") {
       el.wbSetup.hidden = true;
       el.wbRunning.hidden = false;
       el.wbDone.hidden = true;
-    } else if (transientDoneSummary && transientDoneSummary.kind === "whiteboard" && uiMode === "whiteboard" && !state) {
+    } else if (transientDoneSummary && !state) {
       el.wbSetup.hidden = true;
       el.wbRunning.hidden = true;
       el.wbDone.hidden = false;
       renderWbDoneSummary(transientDoneSummary.perPhase, transientDoneSummary.earlyLine);
-    } else if (!state || state.mode !== "whiteboard") {
+    } else if (!state) {
       el.wbSetup.hidden = false;
       el.wbRunning.hidden = true;
       el.wbDone.hidden = true;
     }
 
-    if (state && state.mode === "timer") {
-      tickTimer();
-    } else if (state && state.mode === "whiteboard") {
+    if (state) {
       tickWhiteboard();
     }
   }
@@ -1051,9 +820,8 @@
     updateMuteBtn();
 
     state = loadSession();
-    if (state) {
-      uiMode = state.mode;
-      if (state.status === "running") requestWakeLock();
+    if (state && state.status === "running") {
+      requestWakeLock();
     }
 
     renderAll();
