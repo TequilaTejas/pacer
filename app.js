@@ -54,7 +54,7 @@
     "75": [
       {
         name: "Frame it",
-        minutes: 15,
+        minutes: 12,
         items: [
           "Ask clarifying questions",
           "Business, company & user objectives",
@@ -65,7 +65,7 @@
       },
       {
         name: "Pain → ideas",
-        minutes: 20,
+        minutes: 17,
         items: [
           "List all pain points",
           "Reverse pain points into How-Might-We statements",
@@ -75,7 +75,7 @@
       },
       {
         name: "Prioritize",
-        minutes: 10,
+        minutes: 9,
         items: [
           "Pick top HMWs / ideas",
           "Plot ideas on effort vs impact",
@@ -84,12 +84,12 @@
       },
       {
         name: "Design",
-        minutes: 20,
+        minutes: 30,
         items: ["Wireframe sketches", "Key design decisions"]
       },
       {
         name: "Wrap",
-        minutes: 10,
+        minutes: 7,
         items: [
           "What could go wrong (risks)",
           "Metrics to watch",
