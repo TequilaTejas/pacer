@@ -254,6 +254,27 @@ main {
   border-color: rgba(249, 197, 116, 0.4);
 }
 
+.accent-outline-btn {
+  min-height: 52px;
+  border-radius: 16px;
+  border: 1.5px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.accent-outline-btn:active {
+  transform: scale(0.98);
+  background: var(--accent-dim);
+}
+
+.accent-outline-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .controls {
   display: flex;
   gap: 12px;
@@ -328,6 +349,18 @@ main {
   font-size: 13px;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+}
+
+.wb-ahead-line {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dimmer);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-ahead-line.ahead {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .segments {
@@ -500,6 +533,14 @@ main {
 
 .wb-done-row .count.all-done {
   color: var(--accent);
+}
+
+.wb-done-row.wb-done-early {
+  justify-content: center;
+  border-color: rgba(116, 249, 148, 0.35);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 /* ============ Responsive ============ */

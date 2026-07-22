@@ -174,6 +174,14 @@
     return Math.max(0, elapsed);
   }
 
+  // Whiteboard-only: real elapsed time plus any time manually banked via
+  // "Next phase" / "Finish early". The `|| 0` guard lets a session
+  // persisted before bankedMs existed resume without throwing. Timer mode
+  // never banks time and stays on plain getElapsedMs.
+  function getEffectiveElapsedMs(s) {
+    return getElapsedMs(s) + (s.bankedMs || 0);
+  }
+
   function formatClock(ms, useHours) {
     var totalSec = Math.max(0, Math.round(ms / 1000));
     var h = Math.floor(totalSec / 3600);
@@ -367,6 +375,8 @@
     wbStartBtn: document.getElementById("wbStartBtn"),
     wbPhaseLine: document.getElementById("wbPhaseLine"),
     wbOverallLine: document.getElementById("wbOverallLine"),
+    wbAheadLine: document.getElementById("wbAheadLine"),
+    wbNextPhaseBtn: document.getElementById("wbNextPhaseBtn"),
     wbSegments: document.getElementById("wbSegments"),
     wbCarryover: document.getElementById("wbCarryover"),
     wbChecklist: document.getElementById("wbChecklist"),
@@ -508,6 +518,7 @@
       accumulatedPauseMs: 0,
       lastNudgeCount: 0, // number of phase-boundaries announced (index 0 = phase 1 start)
       checklist: checklist,
+      bankedMs: 0, // time manually banked via "Next phase" / "Finish early"
       finished: false
     };
     saveSession();
@@ -590,6 +601,28 @@
       pauseSession();
       el.wbPauseBtn.textContent = "Resume";
     }
+  });
+
+  el.wbNextPhaseBtn.addEventListener("click", function () {
+    if (!state || state.mode !== "whiteboard" || state.pausedSince != null) return;
+    var plan = wbPlanFor(state);
+    var bounds = wbBoundariesMin(plan);
+    var boundsMs = bounds.map(function (m) {
+      return m * 60000;
+    });
+    var durationMs = state.durationMin * 60000;
+    var effectiveElapsedMs = getEffectiveElapsedMs(state);
+    var phaseIdx = currentPhaseIndex(bounds, effectiveElapsedMs / 60000);
+    var phaseEndMs = phaseIdx + 1 < boundsMs.length ? boundsMs[phaseIdx + 1] : durationMs;
+    var delta = phaseEndMs - effectiveElapsedMs;
+    if (delta > 0) {
+      state.bankedMs = (state.bankedMs || 0) + delta;
+      saveSession();
+    }
+    // Don't fire the phase-change chime/voice here directly — let the
+    // normal tick/render path detect the newly eligible boundary so it
+    // fires exactly once, the same way a natural boundary crossing does.
+    renderAll();
   });
 
   el.timerResetBtn.addEventListener("click", resetSession);
@@ -711,11 +744,11 @@
     var s = state;
     var plan = wbPlanFor(s);
     var bounds = wbBoundariesMin(plan);
-    var elapsedMs = getElapsedMs(s);
+    var effectiveElapsedMs = getEffectiveElapsedMs(s);
     var durationMs = s.durationMin * 60000;
-    var elapsedMin = elapsedMs / 60000;
+    var effectiveElapsedMin = effectiveElapsedMs / 60000;
 
-    if (!s.finished && s.pausedSince == null && elapsedMs >= durationMs) {
+    if (!s.finished && s.pausedSince == null && effectiveElapsedMs >= durationMs) {
       finishWhiteboardSession(s);
       return;
     }
@@ -723,7 +756,7 @@
     if (s.pausedSince == null && !s.finished) {
       var eligible = 0;
       for (var i = 0; i < bounds.length; i++) {
-        if (elapsedMin >= bounds[i]) eligible++;
+        if (effectiveElapsedMin >= bounds[i]) eligible++;
       }
       if (eligible > s.lastNudgeCount) {
         var phaseIdx = eligible - 1; // most recent phase boundary reached
@@ -733,7 +766,7 @@
       }
     }
 
-    renderWhiteboardRunning(s, plan, bounds, elapsedMs, durationMs);
+    renderWhiteboardRunning(s, plan, bounds, effectiveElapsedMs, durationMs);
   }
 
   function fireWhiteboardPhaseNudge(s, plan, phaseIdx) {
@@ -757,6 +790,12 @@
           ".";
       }
     }
+    var banked = s.bankedMs || 0;
+    if (banked >= 60000) {
+      text += " You're ahead by " + Math.round(banked / 60000) + " minutes.";
+    } else if (banked >= 1000) {
+      text += " You're ahead by under a minute.";
+    }
     speak(text);
   }
 
@@ -772,7 +811,9 @@
       var checked = ticks.filter(Boolean).length;
       return { name: phase.name, checked: checked, total: phase.items.length };
     });
-    transientDoneSummary = { kind: "whiteboard", perPhase: perPhase };
+    var banked = s.bankedMs || 0;
+    var earlyLine = banked >= 1000 ? "Finished " + formatMinSec(banked) + " early." : null;
+    transientDoneSummary = { kind: "whiteboard", perPhase: perPhase, earlyLine: earlyLine };
 
     releaseWakeLock();
     clearSession();
@@ -787,14 +828,14 @@
     return idx;
   }
 
-  function renderWhiteboardRunning(s, plan, bounds, elapsedMs, durationMs) {
-    var elapsedMin = elapsedMs / 60000;
+  function renderWhiteboardRunning(s, plan, bounds, effectiveElapsedMs, durationMs) {
+    var elapsedMin = effectiveElapsedMs / 60000;
     var phaseIdx = currentPhaseIndex(bounds, elapsedMin);
     var phase = plan[phaseIdx];
     var phaseStartMin = bounds[phaseIdx];
     var phaseEndMin = phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin;
-    var phaseRemainingMs = Math.max(0, phaseEndMin * 60000 - elapsedMs);
-    var overallRemainingMs = Math.max(0, durationMs - elapsedMs);
+    var phaseRemainingMs = Math.max(0, phaseEndMin * 60000 - effectiveElapsedMs);
+    var overallRemainingMs = Math.max(0, durationMs - effectiveElapsedMs);
 
     el.wbPhaseLine.textContent =
       "Phase " +
@@ -809,6 +850,18 @@
     el.wbOverallLine.textContent =
       formatClock(overallRemainingMs, s.durationMin >= 60) + " left overall" + (s.pausedSince != null ? " · Paused" : "");
 
+    var banked = s.bankedMs || 0;
+    if (banked >= 1000) {
+      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(banked);
+      el.wbAheadLine.classList.add("ahead");
+    } else {
+      el.wbAheadLine.textContent = "On pace";
+      el.wbAheadLine.classList.remove("ahead");
+    }
+
+    el.wbNextPhaseBtn.textContent = phaseIdx + 1 < plan.length ? "Next phase" : "Finish early";
+    el.wbNextPhaseBtn.disabled = s.pausedSince != null;
+
     // segmented progress bar
     el.wbSegments.innerHTML = "";
     plan.forEach(function (p, i) {
@@ -821,7 +874,7 @@
       } else if (i === phaseIdx) {
         var segStartMs = bounds[i] * 60000;
         var segEndMs = (i + 1 < bounds.length ? bounds[i + 1] : s.durationMin) * 60000;
-        var segPct = Math.min(100, Math.max(0, ((elapsedMs - segStartMs) / (segEndMs - segStartMs)) * 100));
+        var segPct = Math.min(100, Math.max(0, ((effectiveElapsedMs - segStartMs) / (segEndMs - segStartMs)) * 100));
         fill.style.width = segPct + "%";
       }
       seg.appendChild(fill);
@@ -949,7 +1002,7 @@
       el.wbSetup.hidden = true;
       el.wbRunning.hidden = true;
       el.wbDone.hidden = false;
-      renderWbDoneSummary(transientDoneSummary.perPhase);
+      renderWbDoneSummary(transientDoneSummary.perPhase, transientDoneSummary.earlyLine);
     } else if (!state || state.mode !== "whiteboard") {
       el.wbSetup.hidden = false;
       el.wbRunning.hidden = true;
@@ -963,8 +1016,14 @@
     }
   }
 
-  function renderWbDoneSummary(perPhase) {
+  function renderWbDoneSummary(perPhase, earlyLine) {
     el.wbDoneSummary.innerHTML = "";
+    if (earlyLine) {
+      var earlyRow = document.createElement("div");
+      earlyRow.className = "wb-done-row wb-done-early";
+      earlyRow.textContent = earlyLine;
+      el.wbDoneSummary.appendChild(earlyRow);
+    }
     perPhase.forEach(function (p) {
       var row = document.createElement("div");
       row.className = "wb-done-row";
