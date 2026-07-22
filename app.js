@@ -427,13 +427,19 @@
       startedAt: now(),
       pausedSince: null,
       accumulatedPauseMs: 0,
-      lastNudgeCount: 0, // number of phase-boundaries announced (index 0 = phase 1 start)
       checklist: checklist,
-      phaseFloor: 0, // highest phase index manually advanced to via "Next phase" / "Finish early"
+      phaseFloor: 0, // the only phase index that matters — manual advance moves this
+      phaseEndAnnounced: false, // "time for this phase is up" already said for the current phase
+      lastBehindReminderMs: null, // elapsed-ms timestamp of the last "you're behind" nag
+      sessionEndAnnounced: false,
       finished: false
     };
     saveSession();
     requestWakeLock();
+    // Phases never auto-advance and are never auto-announced by the tick
+    // loop anymore, so phase 1's announcement has to happen explicitly
+    // here, once, on Start.
+    fireWhiteboardPhaseNudge(state, plan, 0);
     renderAll();
   }
 
@@ -489,26 +495,21 @@
   el.wbNextPhaseBtn.addEventListener("click", function () {
     if (!state || state.pausedSince != null) return;
     var plan = wbPlanFor(state);
-    var bounds = wbBoundariesMin(plan);
-    var elapsedMin = getElapsedMs(state) / 60000;
-    var floorNow = state.phaseFloor || 0;
-    var currentIdx = Math.max(currentPhaseIndex(bounds, elapsedMin), floorNow);
+    var currentIdx = Math.min(Math.max(state.phaseFloor || 0, 0), plan.length - 1);
 
     if (currentIdx >= plan.length - 1) {
-      // already on the last phase: this tap is "Finish early"
+      // already on the last phase: this tap is "Finish session"
       finishWhiteboardSession(state);
       return;
     }
 
     var newFloor = currentIdx + 1;
     state.phaseFloor = newFloor;
-    // Announce the phase we just jumped into directly, the same way a
-    // natural boundary crossing would — but only if it hasn't already
-    // been announced (e.g. by real elapsed time catching up first).
-    if (newFloor + 1 > state.lastNudgeCount) {
-      fireWhiteboardPhaseNudge(state, plan, newFloor);
-      state.lastNudgeCount = newFloor + 1;
-    }
+    state.phaseEndAnnounced = false;
+    state.lastBehindReminderMs = null;
+    // Manual advance is the only way phases change now, so always
+    // announce the phase we just moved into.
+    fireWhiteboardPhaseNudge(state, plan, newFloor);
     saveSession();
     renderAll();
   });
@@ -538,29 +539,55 @@
     return name.replace(/→/g, "to");
   }
 
+  // How long to wait between repeated "you're behind" voice nags, in ms.
+  var BEHIND_REMINDER_INTERVAL_MS = 120000;
+
   function tickWhiteboard() {
     var s = state;
     var plan = wbPlanFor(s);
     var bounds = wbBoundariesMin(plan);
     var elapsedMs = getElapsedMs(s);
     var durationMs = s.durationMin * 60000;
-    var elapsedMin = elapsedMs / 60000;
 
-    if (!s.finished && s.pausedSince == null && elapsedMs >= durationMs) {
-      finishWhiteboardSession(s);
-      return;
-    }
-
+    // Phases never auto-advance on time; the only announcements the tick
+    // loop makes on its own are "your current phase's time is up" (once)
+    // and periodic "still behind" nags, plus a one-time session-end nag.
+    // None of this runs while paused, and none of it ever ends the
+    // session automatically.
     if (s.pausedSince == null && !s.finished) {
-      var eligible = 0;
-      for (var i = 0; i < bounds.length; i++) {
-        if (elapsedMin >= bounds[i]) eligible++;
-      }
-      if (eligible > s.lastNudgeCount) {
-        var phaseIdx = eligible - 1; // most recent phase boundary reached
-        fireWhiteboardPhaseNudge(s, plan, phaseIdx);
-        s.lastNudgeCount = eligible;
+      var floor = s.phaseFloor || 0;
+      var phaseIdx = Math.min(Math.max(floor, 0), plan.length - 1);
+      var boundEndMs = (phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin) * 60000;
+
+      if (elapsedMs >= durationMs && !s.sessionEndAnnounced) {
+        playChime("end");
+        speak("Time's up. You're over time.");
+        s.sessionEndAnnounced = true;
         saveSession();
+      } else if (elapsedMs > boundEndMs) {
+        if (!s.phaseEndAnnounced) {
+          playChime("nudge");
+          var phaseName = wbSpeechName(plan[phaseIdx].name);
+          var text;
+          if (phaseIdx === plan.length - 1) {
+            text = "Time for " + phaseName + " is up. Wrap up and finish.";
+          } else {
+            var nextName = wbSpeechName(plan[phaseIdx + 1].name);
+            text = "Time for " + phaseName + " is up. Move to " + nextName + " when you're ready.";
+          }
+          speak(text);
+          s.phaseEndAnnounced = true;
+          s.lastBehindReminderMs = elapsedMs;
+          saveSession();
+        } else if (s.lastBehindReminderMs != null && elapsedMs - s.lastBehindReminderMs >= BEHIND_REMINDER_INTERVAL_MS) {
+          var behindMin = Math.round((elapsedMs - boundEndMs) / 60000);
+          if (behindMin >= 1) {
+            playChime("nudge");
+            speak("You're behind by " + behindMin + " minute" + (behindMin === 1 ? "" : "s") + ".");
+          }
+          s.lastBehindReminderMs = elapsedMs;
+          saveSession();
+        }
       }
     }
 
@@ -617,8 +644,13 @@
       var checked = ticks.filter(Boolean).length;
       return { name: phase.name, checked: checked, total: phase.items.length };
     });
-    var earlyMs = durationMs - elapsedMs;
-    var earlyLine = earlyMs >= 1000 ? "Finished " + formatMinSec(earlyMs) + " early." : null;
+    var diffMs = durationMs - elapsedMs; // positive = finished early, negative = ran over
+    var earlyLine = null;
+    if (diffMs >= 1000) {
+      earlyLine = "Finished " + formatMinSec(diffMs) + " early.";
+    } else if (diffMs <= -1000) {
+      earlyLine = "Went " + formatMinSec(-diffMs) + " over.";
+    }
     transientDoneSummary = { kind: "whiteboard", perPhase: perPhase, earlyLine: earlyLine };
 
     releaseWakeLock();
@@ -626,54 +658,40 @@
     renderAll();
   }
 
-  function currentPhaseIndex(bounds, elapsedMin) {
-    var idx = 0;
-    for (var i = 0; i < bounds.length; i++) {
-      if (elapsedMin >= bounds[i]) idx = i;
-    }
-    return idx;
-  }
-
   function renderWhiteboardRunning(s, plan, bounds, elapsedMs, durationMs) {
-    var elapsedMin = elapsedMs / 60000;
-    var floor = s.phaseFloor || 0;
-    var phaseIdx = Math.min(Math.max(currentPhaseIndex(bounds, elapsedMin), floor), plan.length - 1);
+    // The current phase is ALWAYS just the manual-advance floor — never
+    // time-derived. Phases never auto-advance; boundaries are only ever
+    // used to measure how far ahead or behind schedule the current phase
+    // is running.
+    var phaseIdx = Math.min(Math.max(s.phaseFloor || 0, 0), plan.length - 1);
     var phase = plan[phaseIdx];
-    var phaseStartMin = bounds[phaseIdx];
-    var phaseEndMin = phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin;
-    // Phase-remaining is always against the phase's ORIGINAL boundary —
-    // boundaries never move. Any time saved by jumping in early just
-    // shows up as extra headroom (a bigger phaseRemainingMs) inside it.
-    var phaseRemainingMs = Math.max(0, phaseEndMin * 60000 - elapsedMs);
-    var overallRemainingMs = Math.max(0, durationMs - elapsedMs);
+    var boundStartMs = bounds[phaseIdx] * 60000;
+    var boundEndMs = (phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin) * 60000;
+
+    var phaseDiffMs = boundEndMs - elapsedMs; // positive = time left, negative = over
+    var phaseTimeText =
+      phaseDiffMs >= 0 ? formatMinSec(phaseDiffMs) + " left in phase" : formatMinSec(-phaseDiffMs) + " over";
+
+    var overallDiffMs = durationMs - elapsedMs;
+    var overallTimeText =
+      overallDiffMs >= 0 ? formatClock(overallDiffMs, s.durationMin >= 60) + " left overall" : formatMinSec(-overallDiffMs) + " over";
 
     el.wbPhaseLine.textContent =
-      "Phase " +
-      (phaseIdx + 1) +
-      " of " +
-      plan.length +
-      " · " +
-      phase.name +
-      " · " +
-      formatMinSec(phaseRemainingMs) +
-      " left in phase";
-    el.wbOverallLine.textContent =
-      formatClock(overallRemainingMs, s.durationMin >= 60) + " left overall" + (s.pausedSince != null ? " · Paused" : "");
+      "Phase " + (phaseIdx + 1) + " of " + plan.length + " · " + phase.name + " · " + phaseTimeText;
+    el.wbOverallLine.textContent = overallTimeText + (s.pausedSince != null ? " · Paused" : "");
 
-    // Depleting buffer: how far ahead of this phase's original scheduled
-    // start we are. Ticks down to zero as real elapsed time catches up,
-    // then this phase's time-derived index takes over from the floor
-    // and the buffer for the *next* phase starts fresh.
-    var aheadMs = Math.max(0, bounds[phaseIdx] * 60000 - elapsedMs);
-    if (aheadMs >= 1000) {
-      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(aheadMs);
+    el.wbAheadLine.classList.remove("ahead", "behind");
+    if (elapsedMs < boundStartMs) {
+      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(boundStartMs - elapsedMs);
       el.wbAheadLine.classList.add("ahead");
+    } else if (elapsedMs > boundEndMs) {
+      el.wbAheadLine.textContent = "Behind by " + formatMinSec(elapsedMs - boundEndMs);
+      el.wbAheadLine.classList.add("behind");
     } else {
       el.wbAheadLine.textContent = "On pace";
-      el.wbAheadLine.classList.remove("ahead");
     }
 
-    el.wbNextPhaseBtn.textContent = phaseIdx + 1 < plan.length ? "Next phase" : "Finish early";
+    el.wbNextPhaseBtn.textContent = phaseIdx + 1 < plan.length ? "Next phase" : "Finish session";
     el.wbNextPhaseBtn.disabled = s.pausedSince != null;
 
     // segmented progress bar

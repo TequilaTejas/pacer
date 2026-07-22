@@ -28,6 +28,8 @@ body {
   --surface: #17171b;
   --surface-2: #1d1d22;
   --amber: #f9c574;
+  --warn: #ff9f43;
+  --warn-dim: rgba(255, 159, 67, 0.14);
   --text-dim: rgba(242, 242, 240, 0.55);
   --text-dimmer: rgba(242, 242, 240, 0.32);
 }
@@ -251,6 +253,11 @@ main {
 
 .wb-ahead-line.ahead {
   color: var(--accent);
+  font-weight: 600;
+}
+
+.wb-ahead-line.behind {
+  color: var(--warn);
   font-weight: 600;
 }
 
