@@ -179,14 +179,6 @@
     return Math.max(0, elapsed);
   }
 
-  // Whiteboard-only: real elapsed time plus any time manually banked via
-  // "Next phase" / "Finish early". The `|| 0` guard lets a session
-  // persisted before bankedMs existed resume without throwing. Timer mode
-  // never banks time and stays on plain getElapsedMs.
-  function getEffectiveElapsedMs(s) {
-    return getElapsedMs(s) + (s.bankedMs || 0);
-  }
-
   function formatClock(ms, useHours) {
     var totalSec = Math.max(0, Math.round(ms / 1000));
     var h = Math.floor(totalSec / 3600);
@@ -433,7 +425,7 @@
       accumulatedPauseMs: 0,
       lastNudgeCount: 0, // number of phase-boundaries announced (index 0 = phase 1 start)
       checklist: checklist,
-      bankedMs: 0, // time manually banked via "Next phase" / "Finish early"
+      phaseFloor: 0, // highest phase index manually advanced to via "Next phase" / "Finish early"
       finished: false
     };
     saveSession();
@@ -491,24 +483,29 @@
   });
 
   el.wbNextPhaseBtn.addEventListener("click", function () {
-    if (!state || state.mode !== "whiteboard" || state.pausedSince != null) return;
+    if (!state || state.pausedSince != null) return;
     var plan = wbPlanFor(state);
     var bounds = wbBoundariesMin(plan);
-    var boundsMs = bounds.map(function (m) {
-      return m * 60000;
-    });
-    var durationMs = state.durationMin * 60000;
-    var effectiveElapsedMs = getEffectiveElapsedMs(state);
-    var phaseIdx = currentPhaseIndex(bounds, effectiveElapsedMs / 60000);
-    var phaseEndMs = phaseIdx + 1 < boundsMs.length ? boundsMs[phaseIdx + 1] : durationMs;
-    var delta = phaseEndMs - effectiveElapsedMs;
-    if (delta > 0) {
-      state.bankedMs = (state.bankedMs || 0) + delta;
-      saveSession();
+    var elapsedMin = getElapsedMs(state) / 60000;
+    var floorNow = state.phaseFloor || 0;
+    var currentIdx = Math.max(currentPhaseIndex(bounds, elapsedMin), floorNow);
+
+    if (currentIdx >= plan.length - 1) {
+      // already on the last phase: this tap is "Finish early"
+      finishWhiteboardSession(state);
+      return;
     }
-    // Don't fire the phase-change chime/voice here directly — let the
-    // normal tick/render path detect the newly eligible boundary so it
-    // fires exactly once, the same way a natural boundary crossing does.
+
+    var newFloor = currentIdx + 1;
+    state.phaseFloor = newFloor;
+    // Announce the phase we just jumped into directly, the same way a
+    // natural boundary crossing would — but only if it hasn't already
+    // been announced (e.g. by real elapsed time catching up first).
+    if (newFloor + 1 > state.lastNudgeCount) {
+      fireWhiteboardPhaseNudge(state, plan, newFloor);
+      state.lastNudgeCount = newFloor + 1;
+    }
+    saveSession();
     renderAll();
   });
 
@@ -541,11 +538,11 @@
     var s = state;
     var plan = wbPlanFor(s);
     var bounds = wbBoundariesMin(plan);
-    var effectiveElapsedMs = getEffectiveElapsedMs(s);
+    var elapsedMs = getElapsedMs(s);
     var durationMs = s.durationMin * 60000;
-    var effectiveElapsedMin = effectiveElapsedMs / 60000;
+    var elapsedMin = elapsedMs / 60000;
 
-    if (!s.finished && s.pausedSince == null && effectiveElapsedMs >= durationMs) {
+    if (!s.finished && s.pausedSince == null && elapsedMs >= durationMs) {
       finishWhiteboardSession(s);
       return;
     }
@@ -553,7 +550,7 @@
     if (s.pausedSince == null && !s.finished) {
       var eligible = 0;
       for (var i = 0; i < bounds.length; i++) {
-        if (effectiveElapsedMin >= bounds[i]) eligible++;
+        if (elapsedMin >= bounds[i]) eligible++;
       }
       if (eligible > s.lastNudgeCount) {
         var phaseIdx = eligible - 1; // most recent phase boundary reached
@@ -563,7 +560,7 @@
       }
     }
 
-    renderWhiteboardRunning(s, plan, bounds, effectiveElapsedMs, durationMs);
+    renderWhiteboardRunning(s, plan, bounds, elapsedMs, durationMs);
   }
 
   function fireWhiteboardPhaseNudge(s, plan, phaseIdx) {
@@ -587,16 +584,24 @@
           ".";
       }
     }
-    var banked = s.bankedMs || 0;
-    if (banked >= 60000) {
-      text += " You're ahead by " + Math.round(banked / 60000) + " minutes.";
-    } else if (banked >= 1000) {
+    // Live "ahead of schedule" buffer at the moment this phase is
+    // announced: how much earlier than its original scheduled start we
+    // got here (0 for a natural, on-time boundary crossing).
+    var bounds = wbBoundariesMin(plan);
+    var boundStartMs = bounds[phaseIdx] * 60000;
+    var aheadMs = Math.max(0, boundStartMs - getElapsedMs(s));
+    if (aheadMs >= 60000) {
+      text += " You're ahead by " + Math.round(aheadMs / 60000) + " minutes.";
+    } else if (aheadMs >= 1000) {
       text += " You're ahead by under a minute.";
     }
     speak(text);
   }
 
   function finishWhiteboardSession(s) {
+    var elapsedMs = getElapsedMs(s);
+    var durationMs = s.durationMin * 60000;
+
     s.finished = true;
     s.status = "done";
     playChime("end");
@@ -608,8 +613,8 @@
       var checked = ticks.filter(Boolean).length;
       return { name: phase.name, checked: checked, total: phase.items.length };
     });
-    var banked = s.bankedMs || 0;
-    var earlyLine = banked >= 1000 ? "Finished " + formatMinSec(banked) + " early." : null;
+    var earlyMs = durationMs - elapsedMs;
+    var earlyLine = earlyMs >= 1000 ? "Finished " + formatMinSec(earlyMs) + " early." : null;
     transientDoneSummary = { kind: "whiteboard", perPhase: perPhase, earlyLine: earlyLine };
 
     releaseWakeLock();
@@ -625,14 +630,18 @@
     return idx;
   }
 
-  function renderWhiteboardRunning(s, plan, bounds, effectiveElapsedMs, durationMs) {
-    var elapsedMin = effectiveElapsedMs / 60000;
-    var phaseIdx = currentPhaseIndex(bounds, elapsedMin);
+  function renderWhiteboardRunning(s, plan, bounds, elapsedMs, durationMs) {
+    var elapsedMin = elapsedMs / 60000;
+    var floor = s.phaseFloor || 0;
+    var phaseIdx = Math.min(Math.max(currentPhaseIndex(bounds, elapsedMin), floor), plan.length - 1);
     var phase = plan[phaseIdx];
     var phaseStartMin = bounds[phaseIdx];
     var phaseEndMin = phaseIdx + 1 < bounds.length ? bounds[phaseIdx + 1] : s.durationMin;
-    var phaseRemainingMs = Math.max(0, phaseEndMin * 60000 - effectiveElapsedMs);
-    var overallRemainingMs = Math.max(0, durationMs - effectiveElapsedMs);
+    // Phase-remaining is always against the phase's ORIGINAL boundary —
+    // boundaries never move. Any time saved by jumping in early just
+    // shows up as extra headroom (a bigger phaseRemainingMs) inside it.
+    var phaseRemainingMs = Math.max(0, phaseEndMin * 60000 - elapsedMs);
+    var overallRemainingMs = Math.max(0, durationMs - elapsedMs);
 
     el.wbPhaseLine.textContent =
       "Phase " +
@@ -647,9 +656,13 @@
     el.wbOverallLine.textContent =
       formatClock(overallRemainingMs, s.durationMin >= 60) + " left overall" + (s.pausedSince != null ? " · Paused" : "");
 
-    var banked = s.bankedMs || 0;
-    if (banked >= 1000) {
-      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(banked);
+    // Depleting buffer: how far ahead of this phase's original scheduled
+    // start we are. Ticks down to zero as real elapsed time catches up,
+    // then this phase's time-derived index takes over from the floor
+    // and the buffer for the *next* phase starts fresh.
+    var aheadMs = Math.max(0, bounds[phaseIdx] * 60000 - elapsedMs);
+    if (aheadMs >= 1000) {
+      el.wbAheadLine.textContent = "Ahead by " + formatMinSec(aheadMs);
       el.wbAheadLine.classList.add("ahead");
     } else {
       el.wbAheadLine.textContent = "On pace";
@@ -671,7 +684,7 @@
       } else if (i === phaseIdx) {
         var segStartMs = bounds[i] * 60000;
         var segEndMs = (i + 1 < bounds.length ? bounds[i + 1] : s.durationMin) * 60000;
-        var segPct = Math.min(100, Math.max(0, ((effectiveElapsedMs - segStartMs) / (segEndMs - segStartMs)) * 100));
+        var segPct = Math.min(100, Math.max(0, ((elapsedMs - segStartMs) / (segEndMs - segStartMs)) * 100));
         fill.style.width = segPct + "%";
       }
       seg.appendChild(fill);
